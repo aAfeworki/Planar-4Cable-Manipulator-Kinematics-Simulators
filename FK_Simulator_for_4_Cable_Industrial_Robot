@@ -1,0 +1,205 @@
+import numpy as np
+import matplotlib
+matplotlib.use("TkAgg")  # embed matplotlib in Tkinter
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+import matplotlib.animation as animation
+import tkinter as tk
+from tkinter import scrolledtext, messagebox
+
+# ====== Workspace Anchors ======
+W, H = 10.0, 8.0
+anchors = {
+    "TL": np.array([0.0, H]),     # top-left
+    "TR": np.array([W, H]),       # top-right
+    "BL": np.array([0.0, 0.0]),   # bottom-left
+    "BR": np.array([W, 0.0])      # bottom-right
+}
+
+# ====== Forward Kinematics (4-Cable) ======
+def fk(L1, L2, L3, L4):
+    """
+    Given 4 cable lengths, return (x,y) position of the end-effector.
+    Solves as least squares intersection of 4 circles.
+    """
+    A = []
+    b = []
+    anchor_list = list(anchors.values())
+    lengths = [L1, L2, L3, L4]
+
+    for i in range(1, len(anchor_list)):
+        x1, y1 = anchor_list[0]
+        x2, y2 = anchor_list[i]
+        r1, r2 = lengths[0], lengths[i]
+
+        A.append([2*(x2-x1), 2*(y2-y1)])
+        b.append(r1**2 - r2**2 + x2**2 - x1**2 + y2**2 - y1**2)
+
+    A = np.array(A)
+    b = np.array(b)
+
+    # Least squares solution
+    try:
+        pos, _, _, _ = np.linalg.lstsq(A, b, rcond=None)
+        return pos[0], pos[1]
+    except np.linalg.LinAlgError:
+        return None
+
+# ====== Globals ======
+ani = None
+is_paused = False
+frame_index = 0
+times, L1_list, L2_list, L3_list, L4_list = [], [], [], [], []
+x_history, y_history = [], []
+
+# ====== Animate function ======
+def animate(i):
+    global frame_index
+
+    if is_paused or frame_index >= len(L1_list):
+        return *lines, end_eff, trace, end_eff_text
+
+    L1, L2, L3, L4 = (L1_list[frame_index], L2_list[frame_index],
+                      L3_list[frame_index], L4_list[frame_index])
+    pos = fk(L1, L2, L3, L4)
+
+    if pos is None:
+        frame_index += 1
+        return *lines, end_eff, trace, end_eff_text
+
+    x, y = pos
+
+    # Update cables
+    for idx, (key, anchor) in enumerate(anchors.items()):
+        lines[idx].set_data([anchor[0], x], [anchor[1], y])
+
+    # End effector
+    end_eff.set_data([x], [y])
+
+    # Trace path
+    x_history.append(x)
+    y_history.append(y)
+    trace.set_data(x_history, y_history)
+
+    # Update info box
+    end_eff_text.set_text(
+        f"t = {times[frame_index]:.2f}\n"
+        f"L1={L1:.2f}, L2={L2:.2f}\nL3={L3:.2f}, L4={L4:.2f}"
+    )
+
+    # Highlight current line in text box
+    text_box.tag_remove("highlight", "1.0", tk.END)
+    line_number = f"{frame_index+1}.0"
+    text_box.tag_add("highlight", line_number, f"{line_number} lineend")
+    text_box.tag_config("highlight", background="yellow", foreground="black")
+    text_box.see(line_number)
+
+    frame_index += 1
+    return *lines, end_eff, trace, end_eff_text
+
+# ====== Run Trajectory ======
+def run_trajectory():
+    global ani, times, L1_list, L2_list, L3_list, L4_list
+    global x_history, y_history, frame_index, is_paused
+
+    raw_text = text_box.get("1.0", tk.END).strip()
+    if not raw_text:
+        messagebox.showwarning("Warning", "No data pasted!")
+        return
+
+    # Parse pasted data (t, L1, L2, L3, L4)
+    times, L1_list, L2_list, L3_list, L4_list = [], [], [], [], []
+    for line in raw_text.splitlines():
+        parts = line.split(",")
+        if len(parts) >= 5:
+            try:
+                t = float(parts[0])
+                Ls = list(map(float, parts[1:5]))
+                times.append(t)
+                L1_list.append(Ls[0])
+                L2_list.append(Ls[1])
+                L3_list.append(Ls[2])
+                L4_list.append(Ls[3])
+            except ValueError:
+                continue
+
+    if not L1_list:
+        messagebox.showerror("Error", "Invalid data format!")
+        return
+
+    # Reset state
+    x_history, y_history = [], []
+    frame_index = 0
+    is_paused = False
+    pause_btn.config(text="Pause")
+    text_box.tag_remove("highlight", "1.0", tk.END)
+
+    # Clear previous animation
+    if ani:
+        ani.event_source.stop()
+
+    ani = animation.FuncAnimation(
+        fig, animate,
+        frames=len(L1_list),
+        interval=500,
+        blit=True,
+        repeat=True,
+        cache_frame_data=False
+    )
+    canvas.draw()
+
+# ====== Pause/Resume ======
+def toggle_pause():
+    global is_paused
+    is_paused = not is_paused
+    pause_btn.config(text="Resume" if is_paused else "Pause")
+
+# ====== Tkinter GUI ======
+root = tk.Tk()
+root.title("4-Cable Planar Manipulator - Forward Kinematics Simulator")
+
+# Layout
+frame = tk.Frame(root)
+frame.pack(fill="both", expand=True)
+
+# Textbox
+text_box = scrolledtext.ScrolledText(frame, width=35, height=20, wrap=tk.WORD)
+text_box.pack(side="left", fill="y", padx=5, pady=5)
+
+example_text = "0,6,8,7,7\n1,7,7,7,7\n2,8,6,7,7\n3,7,7,6,8\n4,6,8,7,7"
+text_box.insert(tk.END, example_text)
+
+# Matplotlib Figure
+fig, ax = plt.subplots(figsize=(6,6))
+ax.set_xlim(-1, W+1)
+ax.set_ylim(-1, H+1)
+ax.set_aspect("equal")
+ax.set_title("4-Cable Planar Manipulator - FK Animation")
+
+# Workspace rectangle
+ax.plot([0, W, W, 0, 0], [0, 0, H, H, 0], 'k-', lw=1.5)
+
+# Anchors
+for a in anchors.values():
+    ax.plot(a[0], a[1], 'ks', ms=8)
+
+# Moving parts
+lines = [ax.plot([], [], '-', lw=2)[0] for _ in range(4)]
+end_eff, = ax.plot([], [], 'ro', markersize=8)
+trace, = ax.plot([], [], 'r--', lw=1)
+end_eff_text = ax.text(0.05, 0.98, '', transform=ax.transAxes, va="top")
+
+canvas = FigureCanvasTkAgg(fig, master=frame)
+canvas.get_tk_widget().pack(side="right", fill="both", expand=True)
+
+# Control buttons
+button_frame = tk.Frame(root)
+button_frame.pack(pady=5)
+
+run_btn = tk.Button(button_frame, text="Run Trajectory", command=run_trajectory)
+run_btn.pack(side="left", padx=5)
+
+pause_btn = tk.Button(button_frame, text="Pause", command=toggle_pause)
+pause_btn.pack(side="left", padx=5)
+
+root.mainloop()

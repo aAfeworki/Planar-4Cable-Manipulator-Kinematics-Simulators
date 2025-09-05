@@ -1,0 +1,164 @@
+import numpy as np
+import tkinter as tk
+from tkinter import filedialog, messagebox
+import pandas as pd
+import matplotlib.pyplot as plt
+import matplotlib.animation as animation
+
+# ====== Plotter Parameters ======
+L = 10.0  # Width of workspace
+H = 10.0  # Height of workspace
+
+# ====== Inverse Kinematics for 4-Cable Planar Manipulator ======
+def ik(x, y):
+    """
+    4-cable planar manipulator with anchors:
+    q1 -> top-left  (0, H)
+    q2 -> bottom-left (0, 0)
+    q3 -> top-right (L, H)
+    q4 -> bottom-right (L, 0)
+    """
+    q1 = np.sqrt((x - 0)**2 + (y - H)**2)
+    q2 = np.sqrt((x - 0)**2 + (y - 0)**2)
+    q3 = np.sqrt((x - L)**2 + (y - H)**2)
+    q4 = np.sqrt((x - L)**2 + (y - 0)**2)
+    return q1, q2, q3, q4
+
+# ====== Run IK and Save Output ======
+def run_ik():
+    try:
+        # Get user input
+        x_expr = x_entry.get()
+        y_expr = y_entry.get()
+        t_end = float(t_entry.get())
+        steps = int(steps_entry.get())
+
+        # Generate time vector
+        t = np.linspace(0, t_end, steps)
+
+        # Evaluate user functions for x(t), y(t)
+        x_vals = [eval(x_expr, {"t": val, "np": np}) for val in t]
+        y_vals = [eval(y_expr, {"t": val, "np": np}) for val in t]
+
+        # Do IK
+        q1s, q2s, q3s, q4s = [], [], [], []
+        for x, y in zip(x_vals, y_vals):
+            q1, q2, q3, q4 = ik(x, y)
+            q1s.append(q1)
+            q2s.append(q2)
+            q3s.append(q3)
+            q4s.append(q4)
+
+        # Save CSV
+        data = {
+            "time": t,
+            "q1 (top-left)": q1s,
+            "q2 (bottom-left)": q2s,
+            "q3 (top-right)": q3s,
+            "q4 (bottom-right)": q4s,
+        }
+        df = pd.DataFrame(data)
+
+        file_path = filedialog.asksaveasfilename(defaultextension=".csv",
+                                                 filetypes=[("CSV files", "*.csv")])
+        if file_path:
+            df.to_csv(file_path, index=False)
+            messagebox.showinfo("Success", f"File saved as {file_path}")
+
+        # Launch simulator
+        simulate(x_vals, y_vals, q1s, q2s, q3s, q4s)
+
+    except Exception as e:
+        messagebox.showerror("Error", str(e))
+
+# ====== Simulator (Animation) ======
+def simulate(x_vals, y_vals, q1s, q2s, q3s, q4s):
+    fig, ax = plt.subplots()
+    ax.set_xlim(0, L)
+    ax.set_ylim(0, H)
+    ax.set_aspect("equal")
+    ax.set_title("4-Cable Planar Manipulator Simulator")
+
+    # Anchor points
+    anchors = {
+        "q1": (0, H),
+        "q2": (0, 0),
+        "q3": (L, H),
+        "q4": (L, 0)
+    }
+
+    # Plot anchor points
+    for pos in anchors.values():
+        ax.plot(pos[0], pos[1], 'ko', markersize=6)
+
+    # Cables
+    cables = [ax.plot([], [], '-', lw=2)[0] for _ in range(4)]
+
+    # End effector
+    end_eff, = ax.plot([], [], 'ro', markersize=8)
+
+    # Trace
+    trace, = ax.plot([], [], 'r--', lw=1)
+    x_history, y_history = [], []
+
+    # Info box
+    info_text = ax.text(0.02, 0.95, '', transform=ax.transAxes, fontsize=10,
+                        verticalalignment='top', bbox=dict(boxstyle="round", facecolor="wheat", alpha=0.7))
+
+    def update(i):
+        x, y = x_vals[i], y_vals[i]
+
+        # Update cables
+        for j, (key, line) in enumerate(zip(anchors.keys(), cables)):
+            line.set_data([anchors[key][0], x], [anchors[key][1], y])
+
+        # End effector
+        end_eff.set_data([x], [y])
+
+        # Trace
+        x_history.append(x)
+        y_history.append(y)
+        trace.set_data(x_history, y_history)
+
+        # Update info text
+        info_text.set_text(
+            f"Step: {i+1}\n"
+            f"q1={q1s[i]:.2f}, q2={q2s[i]:.2f}\n"
+            f"q3={q3s[i]:.2f}, q4={q4s[i]:.2f}"
+        )
+
+        return cables + [end_eff, trace, info_text]
+
+    ani = animation.FuncAnimation(fig, update, frames=len(x_vals),
+                                  interval=100, blit=False, repeat=False)
+
+    plt.show()
+
+# ====== GUI Setup ======
+root = tk.Tk()
+root.title("4-Cable Manipulator - IK Generator & Simulator")
+
+tk.Label(root, text="x(t) function:").grid(row=0, column=0, sticky="w")
+x_entry = tk.Entry(root, width=40)
+x_entry.insert(0, "5 + 3*np.cos(2*t)*np.cos(5*t)")  # default
+x_entry.grid(row=0, column=1)
+
+tk.Label(root, text="y(t) function:").grid(row=1, column=0, sticky="w")
+y_entry = tk.Entry(root, width=40)
+y_entry.insert(0, "5 + 3*np.cos(2*t)*np.sin(5*t)")  # default
+y_entry.grid(row=1, column=1)
+
+tk.Label(root, text="Simulation time (t_end):").grid(row=2, column=0, sticky="w")
+t_entry = tk.Entry(root, width=20)
+t_entry.insert(0, "6.28")
+t_entry.grid(row=2, column=1, sticky="w")
+
+tk.Label(root, text="Steps:").grid(row=3, column=0, sticky="w")
+steps_entry = tk.Entry(root, width=20)
+steps_entry.insert(0, "200")
+steps_entry.grid(row=3, column=1, sticky="w")
+
+run_button = tk.Button(root, text="Generate IK + Simulate", command=run_ik)
+run_button.grid(row=4, column=0, columnspan=2, pady=10)
+
+root.mainloop()

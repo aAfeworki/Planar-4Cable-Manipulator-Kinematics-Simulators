@@ -1,0 +1,74 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.widgets import Slider
+
+# Rectangle frame dimensions
+width = 10
+height = 10
+
+# Anchor points (corners of rectangle)
+anchors = np.array([
+    [0, 0],      # bottom-left
+    [width, 0],  # bottom-right
+    [width, height], # top-right
+    [0, height]  # top-left
+])
+
+# Initial end-effector position
+end_effector = np.array([width/2, height/2])
+
+# Function: cable lengths from position
+def cable_lengths(p):
+    return np.linalg.norm(anchors - p, axis=1)
+
+# Compute initial lengths
+init_lengths = cable_lengths(end_effector)
+
+# Plot setup
+fig, ax = plt.subplots()
+plt.subplots_adjust(bottom=0.35)
+
+# Draw frame
+ax.plot([0, width, width, 0, 0], [0, 0, height, height, 0], 'k-')
+
+# Plot anchors and cables
+ax.plot(anchors[:,0], anchors[:,1], 'ro')
+[end_point] = ax.plot([end_effector[0]], [end_effector[1]], 'bo', markersize=10)
+lines = [ax.plot([anchors[i,0], end_effector[0]], [anchors[i,1], end_effector[1]], 'g-')[0] for i in range(4)]
+
+ax.set_xlim(-1, width+1)
+ax.set_ylim(-1, height+1)
+ax.set_aspect('equal')
+
+# Sliders for X and Y
+axcolor = 'lightgoldenrodyellow'
+ax_x = plt.axes([0.15, 0.25, 0.65, 0.03], facecolor=axcolor)
+ax_y = plt.axes([0.15, 0.20, 0.65, 0.03], facecolor=axcolor)
+
+slider_x = Slider(ax_x, 'X', 0, width, valinit=end_effector[0])
+slider_y = Slider(ax_y, 'Y', 0, height, valinit=end_effector[1])
+
+# Info box for cable lengths
+length_text = ax.text(0.02, 0.98, "", transform=ax.transAxes, va='top',
+                      bbox=dict(facecolor='white', edgecolor='black'))
+
+# Update function
+def update(val):
+    new_pos = np.array([slider_x.val, slider_y.val])
+    lengths = cable_lengths(new_pos)
+    end_point.set_xdata([new_pos[0]])
+    end_point.set_ydata([new_pos[1]])
+    for i, line in enumerate(lines):
+        line.set_xdata([anchors[i,0], new_pos[0]])
+        line.set_ydata([anchors[i,1], new_pos[1]])
+    length_text.set_text("L1={:.2f}, L2={:.2f}, L3={:.2f}, L4={:.2f}".format(*lengths))
+    fig.canvas.draw_idle()
+
+# Connect sliders
+slider_x.on_changed(update)
+slider_y.on_changed(update)
+
+# Initialize text
+update(None)
+
+plt.show()
